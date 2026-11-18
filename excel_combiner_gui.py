@@ -1,187 +1,124 @@
-import pandas as pd
-import os
-import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+"""Launch the GUI or use --input-dir, --template and --output for a batch run."""
+import argparse
 import logging
-import concurrent.futures
-import time
+from pathlib import Path
+import queue
+import threading
+from excel_combiner_core import combine
 
-# Configure logging
-logging.basicConfig(filename='excel_combiner.log', level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
-class ExcelCombinerApp:
-    def __init__(self, root: tk.Tk):
-        self.root = root
-        self.root.title("Excel Combiner")
-        self.root.geometry("700x400")
-        self.root.configure(bg='#ececec')
-
-        # Initialize variables
-        self.input_dir_var = tk.StringVar()
-        self.template_file_var = tk.StringVar()
-        self.output_file_var = tk.StringVar()
-
-        # Start main application window
-        self.start_main_app()
-
-    def start_main_app(self):
-        """Initialize and display the main application window."""
-        self.create_widgets()
-        self.root.deiconify()
-
-    def create_widgets(self):
-        """Create and place all widgets in the window."""
-        tk.Label(self.root, text="Excel Combiner", font=('Arial', 24, 'bold'), bg='#ececec', fg='#333333').pack(pady=(20, 10))
-
-        main_frame = tk.Frame(self.root, bg='#ececec')
-        main_frame.pack(padx=30, pady=10, fill='both', expand=True)
-
-        # Create entry widgets
-        self.create_entry_with_button(main_frame, "Input Directory:", self.input_dir_var, self.browse_directory)
-        self.create_entry_with_button(main_frame, "Template File:", self.template_file_var, self.browse_template_file)
-        self.create_entry_with_button(main_frame, "Output File:", self.output_file_var, self.browse_output_file)
-
-        # Combine Files Button
-        tk.Button(main_frame, text="Combine Files", command=self.run_combiner, bg='#4CAF50', fg='white', font=('Arial', 14, 'bold'), height=2, padx=20).pack(pady=(20, 10))
-
-        # Status and Progress
-        self.status_bar = tk.Label(self.root, text="Ready", bd=1, relief=tk.SUNKEN, anchor=tk.W, bg='#ececec', fg='#333333', padx=10, font=('Arial', 10))
-        self.status_bar.pack(side='bottom', fill='x', pady=(10, 10))
-
-        self.progress = ttk.Progressbar(self.root, orient='horizontal', length=660, mode='determinate')
-        self.progress.pack(pady=(10, 20), fill='x', padx=20)
-
-    def create_entry_with_button(self, parent_frame: tk.Frame, label_text: str, text_var: tk.StringVar, button_command):
-        """Create a label, entry, and browse button."""
-        row_frame = tk.Frame(parent_frame, bg='#ececec')
-        row_frame.pack(pady=5, fill='x')
-
-        tk.Label(row_frame, text=label_text, bg='#ececec', fg='#333333', font=('Arial', 12), width=15, anchor='w').pack(side='left', padx=10, pady=5)
-        tk.Entry(row_frame, textvariable=text_var, width=50, font=('Arial', 12)).pack(side='left', padx=10, pady=5, fill='x', expand=True)
-        tk.Button(row_frame, text="Browse...", command=button_command, bg='#4CAF50', fg='white', font=('Arial', 12), width=12).pack(side='right', padx=10, pady=5)
-
-    def browse_directory(self):
-        """Open a dialog to select the input directory."""
-        directory = filedialog.askdirectory(title="Select Input Directory")
-        if directory:
-            self.input_dir_var.set(directory)
-
-    def browse_template_file(self):
-        """Open a dialog to select the template file."""
-        file_path = filedialog.askopenfilename(title="Select Template File", filetypes=[("Excel files", "*.xlsx")])
-        if file_path:
-            self.template_file_var.set(file_path)
-
-    def browse_output_file(self):
-        """Open a dialog to select the output file."""
-        file_path = filedialog.asksaveasfilename(title="Select Output File", defaultextension=".xlsx", filetypes=[("Excel files", "*.xlsx")])
-        if file_path:
-            self.output_file_var.set(file_path)
-
-    def read_template(self):
-        """Read the template Excel file and return its DataFrame and column list."""
-        template_file = self.template_file_var.get()
-        if not os.path.isfile(template_file):
-            raise FileNotFoundError(f"Template file not found: {template_file}")
-        try:
-            template_df = pd.read_excel(template_file)
-            return template_df, template_df.columns.tolist()
-        except Exception as e:
-            logging.error(f"Failed to read template file {template_file}: {e}")
-            raise RuntimeError(f"Failed to read template file: {e}")
-
-    def process_file(self, file_path: str, template_columns):
-        """Read an Excel file and return a DataFrame with columns aligned to the template."""
-        try:
-            df = pd.read_excel(file_path)
-            if not df.empty:
-                df = df.reindex(columns=template_columns)
-                df = df.dropna(how='all')
-                return df
-            return pd.DataFrame(columns=template_columns)
-        except Exception as e:
-            logging.error(f"Failed to process file {file_path}: {e}")
-            raise RuntimeError(f"Failed to process file {file_path}: {e}")
-
-    def combine_excel_files(self, input_directory: str, template_columns) -> pd.DataFrame:
-        """Combine Excel files from the input directory into a single DataFrame."""
-        df_list = []
-        files = [f for f in os.listdir(input_directory) if f.endswith('.xlsx')]
-        self.progress['maximum'] = len(files)
-        start_time = time.time()
-
-        for i, filename in enumerate(files):
-            file_path = os.path.join(input_directory, filename)
-            try:
-                df = self.process_file(file_path, template_columns)
-                if not df.empty:
-                    df_list.append(df)
-            except RuntimeError as e:
-                self.update_status(f"Error processing {filename}: {e}")
-            self.update_progress(i + 1, len(files), start_time)
-
-        if df_list:
-            return pd.concat(df_list, ignore_index=True)
-        raise RuntimeError("No valid dataframes were found.")
-
-    def update_progress(self, current: int, total: int, start_time: float):
-        """Update progress bar and text."""
-        self.progress['value'] = current
-        elapsed_time = time.time() - start_time
-        estimated_time = (elapsed_time / current) * total - elapsed_time if current > 0 else 0
-        self.status_bar.config(text=f"Progress: {current}/{total} - Estimated time left: {int(estimated_time)}s")
-        self.root.update_idletasks()
-
-    def save_combined_data(self, combined_df: pd.DataFrame):
-        """Save the combined DataFrame to an Excel file."""
-        output_file = self.output_file_var.get()
-        if os.path.exists(output_file):
-            if not messagebox.askyesno("File Exists", "The output file already exists. Do you want to overwrite it?"):
-                return
-        
-        try:
-            combined_df.to_excel(output_file, sheet_name='Sheet1', index=False, header=True)
-            self.update_status(f"Data successfully combined into {output_file}")
-            messagebox.showinfo("Success", f"Data successfully combined into {output_file}")
-        except Exception as e:
-            logging.error(f"Failed to write combined data to {output_file}: {e}")
-            raise RuntimeError(f"Failed to write combined data to {output_file}: {e}")
-
-    def update_status(self, message: str):
-        """Update the status bar with a message."""
-        self.status_bar.config(text=message)
-        self.root.update_idletasks()
-
-    def run_combiner(self):
-        """Run the Excel combiner process."""
-        input_directory = self.input_dir_var.get()
-        template_file = self.template_file_var.get()
-        output_file = self.output_file_var.get()
-
-        if not input_directory or not template_file or not output_file:
-            messagebox.showwarning("Input Error", "Please select all required files and directories.")
-            return
-
-        self.update_status("Processing...")
-
-        with concurrent.futures.ThreadPoolExecutor() as executor:
-            executor.submit(self.process_combination, input_directory, template_file, output_file)
-
-    def process_combination(self, input_directory: str, template_file: str, output_file: str):
-        """Process the combination in a separate thread."""
-        try:
-            template_df, template_columns = self.read_template()
-            combined_df = self.combine_excel_files(input_directory, template_columns)
-            if not combined_df.empty:
-                self.save_combined_data(combined_df)
-            else:
-                self.update_status("No data to save. Please check the input files.")
-        except Exception as e:
-            self.update_status(f"Error: {e}")
-        finally:
-            self.update_status("Completed")
-
-if __name__ == "__main__":
+def gui():
+    import tkinter as tk
+    from tkinter import ttk, filedialog, messagebox
     root = tk.Tk()
-    app = ExcelCombinerApp(root)
+    root.title('Excel Combiner')
+    root.geometry('800x420')
+    root.minsize(640, 380)
+    panel = ttk.Frame(root, padding=24)
+    panel.pack(fill='both', expand=True)
+    panel.columnconfigure(1, weight=1)
+    ttk.Label(panel, text='Excel Combiner', font=('Segoe UI', 24, 'bold')).grid(row=0, column=0, columnspan=3, sticky='w')
+    ttk.Label(panel, text='Merge first-sheet values with validated headers. Originals stay untouched.').grid(row=1, column=0, columnspan=3, pady=15, sticky='w')
+    fields = []
+    for row, label in enumerate(['Input folder', 'Template XLSX', 'Output XLSX'], 2):
+        var = tk.StringVar()
+        fields.append(var)
+        ttk.Label(panel, text=label).grid(row=row, column=0, pady=10, sticky='w')
+        ttk.Entry(panel, textvariable=var).grid(row=row, column=1, sticky='ew', padx=12)
+        def browse(v=var, index=row):
+            if index == 2:
+                path = filedialog.askdirectory()
+            elif index == 3:
+                path = filedialog.askopenfilename(filetypes=[('Excel', '*.xlsx')])
+            else:
+                path = filedialog.asksaveasfilename(defaultextension='.xlsx', filetypes=[('Excel', '*.xlsx')])
+            if path:
+                v.set(path)
+        ttk.Button(panel, text='Browse', command=browse).grid(row=row, column=2)
+    events = queue.Queue()
+    worker = None
+    closing = False
+    status = tk.StringVar(value='Ready. Headers match ignoring case and surrounding/repeated spaces.')
+    bar = ttk.Progressbar(panel)
+    bar.grid(row=6, column=0, columnspan=3, sticky='ew', pady=15)
+    ttk.Label(panel, textvariable=status, wraplength=700).grid(row=7, column=0, columnspan=3, sticky='w')
+    def start():
+        nonlocal worker
+        paths = [v.get().strip() for v in fields]
+        if not all(paths):
+            messagebox.showerror('Missing paths', 'Choose the input folder, template and output.')
+            return
+        overwrite = Path(paths[2]).exists()
+        if overwrite and not messagebox.askyesno('Replace output?', f'Replace {paths[2]}? It will be excluded from the inputs.'):
+            return
+        button.configure(state='disabled')
+        status.set('Validating and combining…')
+        def work():
+            try:
+                result = combine(*paths, overwrite=overwrite, progress=lambda i,n,f: events.put(('progress',(i,n,f))))
+                logging.info('Combined: %s', result)
+                events.put(('done',result))
+            except Exception as exc:
+                logging.exception('Combination failed')
+                events.put(('error',str(exc)))
+        worker = threading.Thread(target=work, daemon=False)
+        worker.start()
+    button = ttk.Button(panel, text='Combine files', command=start)
+    button.grid(row=5, column=0, columnspan=3, sticky='w', pady=10)
+    def poll():
+        while not events.empty():
+            kind, value = events.get_nowait()
+            if kind == 'progress':
+                i,n,f = value
+                bar.configure(maximum=n, value=i)
+                status.set(f'{i}/{n}: {f}')
+            else:
+                button.configure(state='normal')
+                if kind == 'done':
+                    status.set(f"Saved {value['rows']} rows from {value['files']} files: {value['output']}")
+                else:
+                    status.set('Failed. No new output was written; see the error details.')
+                    if not closing:
+                        messagebox.showerror('Combination failed',value)
+        if closing and (worker is None or not worker.is_alive()):
+            root.destroy()
+            return
+        root.after(100,poll)
+    def close():
+        nonlocal closing
+        closing = True
+        button.configure(state='disabled')
+        status.set('Waiting for the current operation to finish before closing…')
+    root.protocol('WM_DELETE_WINDOW',close)
+    poll()
     root.mainloop()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--input-dir')
+    parser.add_argument('--template')
+    parser.add_argument('--output')
+    parser.add_argument('--overwrite',action='store_true')
+    parser.add_argument('--log',default='excel_combiner.log')
+    args = parser.parse_args()
+    logging.basicConfig(filename=args.log,level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
+    paths = [args.input_dir,args.template,args.output]
+    if any(paths) and not all(paths):
+        parser.error('Provide --input-dir, --template and --output together.')
+    try:
+        if all(paths):
+            result = combine(*paths,overwrite=args.overwrite)
+            logging.info('Combined: %s',result)
+            print(f"Saved {result['rows']} rows from {result['files']} files to {result['output']}")
+        else:
+            gui()
+        return 0
+    except Exception as exc:
+        logging.exception('Failed')
+        print(f'Error: {exc}')
+        return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
