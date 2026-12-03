@@ -128,6 +128,7 @@ def gui():
             'Confirm replacement', f'Replace this existing workbook?\n\n{paths["output"]}'
         ):
             return
+        replace_existing = overwrite.get()
 
         run_button.configure(state='disabled')
         progress.configure(value=0, maximum=100)
@@ -138,7 +139,7 @@ def gui():
             try:
                 result = combine(
                     paths['input'], paths['template'], paths['output'],
-                    overwrite=overwrite.get(),
+                    overwrite=replace_existing,
                     progress=lambda current, total, filename: events.put(
                         ('progress', (current, total, filename))
                     ),
